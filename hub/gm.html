@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Game Master</title>
+<style>
+  :root {
+    --bg: #111418; --panel: #1a1f26; --line: #2a313b; --text: #e6e9ee; --muted: #8b95a3;
+    --good: #3fb97a; --bad: #e5534b; --warn: #d9a636; --accent: #5b9dff;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
+           padding: 14px 20px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  h1 { font-size: 18px; margin: 0 auto 0 0; font-weight: 600; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted);
+       margin: 0 0 10px; font-weight: 600; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); display: inline-block; }
+  .dot.on { background: var(--good); } .dot.off { background: var(--bad); }
+  .banner { display: none; padding: 10px 20px; background: #3a1e1e; color: #ffb4ae;
+            border-bottom: 1px solid #5c2b2b; }
+  .banner.show { display: block; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; padding: 20px;
+         max-width: 1200px; margin: 0 auto; }
+  @media (max-width: 800px) { main { grid-template-columns: 1fr; } }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  .full { grid-column: 1 / -1; }
+  .card { border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin-bottom: 10px; }
+  .card:last-child { margin-bottom: 0; }
+  .card-head { display: flex; align-items: center; gap: 10px; }
+  .card-head strong { font-size: 16px; margin-right: auto; }
+  .badge { font-size: 12px; font-weight: 600; padding: 3px 8px; border-radius: 99px;
+           background: #2a313b; color: var(--muted); }
+  .badge.solved { background: rgba(63,185,122,.18); color: var(--good); }
+  .needs { list-style: none; margin: 8px 0 0; padding: 0; font-size: 14px; color: var(--muted); }
+  .needs li { padding: 2px 0; }
+  .needs .ok { color: var(--good); }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th { text-align: left; color: var(--muted); font-weight: 500; padding: 6px 4px; border-bottom: 1px solid var(--line); }
+  td { padding: 8px 4px; border-bottom: 1px solid var(--line); }
+  tr:last-child td { border-bottom: 0; }
+  .muted { color: var(--muted); }
+  .unknown { color: var(--warn); }
+  button { font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 6px; cursor: pointer;
+           border: 1px solid var(--line); background: #232a33; color: var(--text); }
+  button:hover { border-color: var(--accent); }
+  button.danger { border-color: #5c2b2b; color: #ffb4ae; }
+  button.danger:hover { background: #3a1e1e; border-color: var(--bad); }
+  #log { font: 12.5px/1.5 ui-monospace, Menlo, monospace; background: #0c0f12; border-radius: 6px;
+         padding: 10px; height: 260px; overflow-y: auto; white-space: pre-wrap; margin: 0; }
+  .empty { color: var(--muted); font-size: 14px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Game Master</h1>
+  <span class="pill"><span class="dot" id="dot-page"></span>Page</span>
+  <span class="pill"><span class="dot" id="dot-broker"></span>Broker</span>
+  <span class="pill"><span class="dot" id="dot-hub"></span>Hub</span>
+  <button class="danger" id="reset">Reset room</button>
+</header>
+<div class="banner" id="banner"></div>
+
+<main>
+  <section>
+    <h2>Puzzles</h2>
+    <div id="puzzles"><p class="empty">Waiting for the hub…</p></div>
+  </section>
+  <section>
+    <h2>Readers</h2>
+    <div id="readers"><p class="empty">No readers seen yet.</p></div>
+  </section>
+  <section class="full">
+    <h2>Hub log</h2>
+    <pre id="log"></pre>
+  </section>
+</main>
+
+<script>
+// All text from the hub goes in with textContent, never as HTML.
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  Object.assign(node, props);
+  for (const c of children) node.append(c);
+  return node;
+}
+
+function setDot(id, on) {
+  document.getElementById(id).className = "dot " + (on ? "on" : "off");
+}
+
+function sendCommand(cmd) {
+  fetch("/cmd", { method: "POST", body: cmd }).catch(() => alert("Could not reach the game-master server."));
+}
+
+document.getElementById("reset").onclick = () => {
+  if (confirm("Reset the room? All puzzles go back to unsolved (props still in place count again).")) {
+    sendCommand("reset");
+  }
+};
+
+function renderPuzzles(state) {
+  const box = document.getElementById("puzzles");
+  box.replaceChildren();
+  if (!state.puzzles.length) { box.append(el("p", { className: "empty", textContent: "No puzzles set up." })); return; }
+  for (const p of state.puzzles) {
+    const badge = el("span", {
+      className: "badge" + (p.solved ? " solved" : ""),
+      textContent: p.solved ? (p.forced ? "Solved by GM" : "Solved") : "Not solved",
+    });
+    const btn = el("button", { textContent: p.forced ? "Undo GM solve" : "Mark solved" });
+    btn.onclick = () => sendCommand((p.forced ? "unsolve " : "solve ") + p.name);
+    if (p.solved && !p.forced) btn.disabled = true, btn.style.opacity = .4;
+
+    const needs = el("ul", { className: "needs" });
+    for (const [reader, prop] of Object.entries(p.needs)) {
+      const r = state.readers[reader];
+      const have = r && (r.prop || r.uid);
+      const ok = have === prop;
+      needs.append(el("li", {
+        className: ok ? "ok" : "",
+        textContent: `${ok ? "✓" : "○"} ${prop} on ${reader}` + (have && !ok ? ` (has ${have})` : ""),
+      }));
+    }
+    box.append(el("div", { className: "card" },
+      el("div", { className: "card-head" }, el("strong", { textContent: p.name }), badge, btn),
+      needs));
+  }
+}
+
+function renderReaders(state) {
+  const box = document.getElementById("readers");
+  const ids = Object.keys(state.readers);
+  box.replaceChildren();
+  if (!ids.length) { box.append(el("p", { className: "empty", textContent: "No readers seen yet." })); return; }
+  const tbody = el("tbody");
+  for (const id of ids) {
+    const r = state.readers[id];
+    const dot = el("span", { className: "dot " + (r.online ? "on" : "off") });
+    let holding;
+    if (!r.uid) holding = el("span", { className: "muted", textContent: "empty" });
+    else if (r.prop) holding = el("span", { textContent: r.prop });
+    else holding = el("span", { className: "unknown", textContent: `unknown tag ${r.uid}` });
+    tbody.append(el("tr", {},
+      el("td", {}, dot, " ", id),
+      el("td", {}, r.online ? "online" : "OFFLINE"),
+      el("td", {}, holding)));
+  }
+  box.append(el("table", {},
+    el("thead", {}, el("tr", {}, el("th", { textContent: "Reader" }), el("th", { textContent: "Status" }), el("th", { textContent: "On it" }))),
+    tbody));
+}
+
+function renderLog(state) {
+  const log = document.getElementById("log");
+  const atBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 20;
+  log.textContent = state.log.join("\n");
+  if (atBottom) log.scrollTop = log.scrollHeight;
+}
+
+function render(snap) {
+  setDot("dot-broker", snap.broker);
+  setDot("dot-hub", snap.hub === "online");
+  const banner = document.getElementById("banner");
+  if (!snap.broker) {
+    banner.textContent = "Can't reach the MQTT broker. Is Mosquitto running?";
+  } else if (snap.hub !== "online") {
+    banner.textContent = "The hub is not running. The room won't react to props until it's started.";
+  } else {
+    banner.textContent = "";
+  }
+  banner.classList.toggle("show", !!banner.textContent);
+  if (snap.state) {
+    renderPuzzles(snap.state);
+    renderReaders(snap.state);
+    renderLog(snap.state);
+  }
+}
+
+function connect() {
+  const events = new EventSource("/events");
+  events.onopen = () => setDot("dot-page", true);
+  events.onmessage = (e) => render(JSON.parse(e.data));
+  events.onerror = () => setDot("dot-page", false);  // EventSource retries on its own
+}
+connect();
+</script>
+</body>
+</html>

@@ -1,0 +1,13 @@
+# Wi-Fi passwords
+secrets.h
+
+# Build output
+build/
+.DS_Store
+
+# Python
+.venv/
+__pycache__/
+
+# Logs from start.sh
+logs/
