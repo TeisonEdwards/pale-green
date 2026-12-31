@@ -60,6 +60,7 @@
   <span class="pill"><span class="dot" id="dot-page"></span>Page</span>
   <span class="pill"><span class="dot" id="dot-broker"></span>Broker</span>
   <span class="pill"><span class="dot" id="dot-hub"></span>Hub</span>
+  <button id="sound">Sound</button>
   <button class="danger" id="reset">Reset room</button>
 </header>
 <div class="banner" id="banner"></div>
@@ -161,6 +162,68 @@ function renderLog(state) {
   if (atBottom) log.scrollTop = log.scrollHeight;
 }
 
+// ---------- Sounds ----------
+// Each browser downloads the files once when the page loads, then plays its own
+// copy. Add more by dropping files in hub/static/sounds and listing them here.
+const SOUNDS = {
+  placed: "/static/sounds/button_01.wav",
+  removed: "/static/sounds/button_03.wav",
+};
+const audio = new (window.AudioContext || window.webkitAudioContext)();
+const buffers = {};
+const soundBtn = document.getElementById("sound");
+let muted = localStorage.getItem("muted") === "1";
+
+for (const [name, url] of Object.entries(SOUNDS)) {
+  fetch(url)
+    .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.arrayBuffer(); })
+    .then((data) => audio.decodeAudioData(data))
+    .then((buffer) => { buffers[name] = buffer; })
+    .catch((err) => console.error(`Could not load sound ${url}:`, err));
+}
+
+function playSound(name) {
+  // While the browser is still blocking audio, skip: queued sounds would all fire at once later.
+  if (muted || audio.state !== "running" || !buffers[name]) return;
+  const source = audio.createBufferSource();
+  source.buffer = buffers[name];
+  source.connect(audio.destination);
+  source.start();
+}
+
+function showSoundState() {
+  soundBtn.textContent = muted ? "Sound: off" : audio.state === "running" ? "Sound: on" : "Click to enable sound";
+}
+audio.onstatechange = showSoundState;
+showSoundState();
+
+// Browsers block audio until someone interacts with the page, so any click or key unlocks it.
+function unlockAudio(e) {
+  if (audio.state !== "running" && !soundBtn.contains(e.target)) audio.resume();
+}
+for (const type of ["click", "touchend", "keydown"]) document.addEventListener(type, unlockAudio);
+
+soundBtn.onclick = () => {
+  if (audio.state !== "running") { muted = false; audio.resume(); }
+  else muted = !muted;
+  localStorage.setItem("muted", muted ? "1" : "0");
+  showSoundState();
+};
+
+let lastReaders = null;  // null = no baseline yet, so the next state is silent
+
+function playTagSounds(state) {
+  const before = lastReaders;
+  lastReaders = state.readers;
+  if (!before) return;
+  // A hub that just started is relearning which tags are already in place.
+  if (state.updated - state.hub_started < 2) return;
+  for (const [id, r] of Object.entries(state.readers)) {
+    const old = before[id] ? before[id].uid : null;
+    if (r.uid !== old) playSound(r.uid ? "placed" : "removed");
+  }
+}
+
 function render(snap) {
   setDot("dot-broker", snap.broker);
   setDot("dot-hub", snap.hub === "online");
@@ -174,6 +237,7 @@ function render(snap) {
   }
   banner.classList.toggle("show", !!banner.textContent);
   if (snap.state) {
+    playTagSounds(snap.state);
     renderPuzzles(snap.state);
     renderReaders(snap.state);
     renderLog(snap.state);
@@ -184,7 +248,10 @@ function connect() {
   const events = new EventSource("/events");
   events.onopen = () => setDot("dot-page", true);
   events.onmessage = (e) => render(JSON.parse(e.data));
-  events.onerror = () => setDot("dot-page", false);  // EventSource retries on its own
+  events.onerror = () => {  // EventSource retries on its own
+    setDot("dot-page", false);
+    lastReaders = null;  // don't play sounds for changes missed while disconnected
+  };
 }
 connect();
 </script>

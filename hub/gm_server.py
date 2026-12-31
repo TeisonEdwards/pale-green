@@ -11,16 +11,19 @@ phone or tablet on the same network).
 """
 
 import json
+import mimetypes
 import os
 import socket
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 import paho.mqtt.client as mqtt
 
-HERE = Path(__file__).parent
+HERE = Path(__file__).resolve().parent
+STATIC = HERE / "static"  # sounds, images etc. for the page, served at /static/...
 PORT = int(os.environ.get("GM_PORT", 8080))
 MQTT_PORT = int(os.environ.get("MQTT_PORT", 1883))
 ALLOWED_COMMANDS = {"reset", "status", "solve", "unsolve"}
@@ -82,8 +85,28 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
         elif self.path == "/events":
             self.stream_events()
+        elif self.path.startswith("/static/"):
+            self.send_static()
         else:
             self.send_error(404)
+
+    def send_static(self):
+        name = unquote(urlsplit(self.path).path).removeprefix("/static/")
+        try:
+            path = (STATIC / name).resolve()
+            # Never serve anything outside the static folder (e.g. /static/../hub.py).
+            if not path.is_relative_to(STATIC) or not path.is_file():
+                raise FileNotFoundError
+            body = path.read_bytes()
+        except (OSError, ValueError):
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", mimetypes.guess_type(path.name)[0] or "application/octet-stream")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        self.wfile.write(body)
 
     def stream_events(self):
         """Server-Sent Events: push the snapshot to the page whenever it changes."""

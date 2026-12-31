@@ -50,6 +50,10 @@ Then, from `hub/`:
 - Tag names live in `hub/tags.json` (unknown tags are printed with their ID).
 - Commands: `mosquitto_pub -h localhost -t escape/hub/cmd -m reset` (or `status`).
 
+## Sounds and images
+
+Put files for the game-master page in `hub/static/`; `hub/static/sounds/x.wav` is served at `/static/sounds/x.wav`. The `SOUNDS` list in `hub/gm.html` sets what plays when a tag is placed or removed. Every device with the page open plays the sounds itself; browsers need one click or tap on the page first.
+
 ## Topics
 
 | Topic | Payload |
