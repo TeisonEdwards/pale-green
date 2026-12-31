@@ -15,6 +15,10 @@ the game-master page always sees the latest picture, and a hub that restarts
 mid-game picks up where it left off.
 
 Commands (send to escape/hub/cmd): reset, status, solve <puzzle>, unsolve <puzzle>
+
+The player's firewall and inventory (see player.py) are saved to
+player_state.json and published on escape/player/state (retained). The Android app sends its actions as JSON to
+escape/player/cmd. What each item does is set in items.json.
 """
 
 import json
@@ -25,6 +29,8 @@ from collections import deque
 from pathlib import Path
 
 import paho.mqtt.client as mqtt
+
+from player import Player, is_int, load_items
 
 HERE = Path(__file__).parent
 
@@ -47,6 +53,9 @@ PUZZLES = [
 
 STATE_TOPIC = "escape/hub/state"
 HUB_STATUS_TOPIC = "escape/hub/status"
+PLAYER_STATE_TOPIC = "escape/player/state"
+PLAYER_CMD_TOPIC = "escape/player/cmd"
+PLAYER_EVENT_TOPIC = "escape/player/event"
 LOG_LINES_KEPT = 50
 MQTT_PORT = int(os.environ.get("MQTT_PORT", 1883))
 
@@ -68,6 +77,14 @@ class Hub:
         self.log_lines = deque(maxlen=LOG_LINES_KEPT)
         self.started = time.time()
         self.restored = False
+        self.items = load_items()
+        self.player = Player()
+        try:
+            self.player.load_file()
+        except (ValueError, OSError) as err:
+            self.log(f"Could not read the saved player state, starting fresh: {err}")
+        self.player_saved = self.player.state()
+        self.player_published = None  # last player state sent, to skip repeats
 
         self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="escape-hub")
         self.client.on_connect = self.on_connect
@@ -92,6 +109,8 @@ class Hub:
         client.subscribe(STATE_TOPIC)
         client.subscribe("escape/reader/+/+")
         client.subscribe("escape/hub/cmd")
+        client.subscribe(PLAYER_CMD_TOPIC)
+        self.publish_player(force=True)  # a broker that restarted has forgotten it
 
     def on_disconnect(self, client, userdata, flags, reason_code, properties):
         self.log(f"Disconnected from broker ({reason_code}), retrying...")
@@ -104,6 +123,8 @@ class Hub:
         if msg.topic == STATE_TOPIC:
             if msg.retain:
                 self.restore(payload)
+        elif msg.topic == PLAYER_CMD_TOPIC:
+            self.player_command(payload)
         elif msg.topic == "escape/hub/cmd":
             self.command(payload.strip())
         elif len(parts) == 4 and parts[1] == "reader":
@@ -168,9 +189,81 @@ class Hub:
             "log": list(self.log_lines),
         }
         self.client.publish(STATE_TOPIC, json.dumps(state), qos=1, retain=True)
+        self.publish_player()
 
     def reader(self, rid):
         return self.readers.setdefault(rid, {"online": False, "uid": None})
+
+    # ---------- Player (firewall and inventory) ----------
+
+    def save_player(self):
+        state = self.player.state()
+        if state == self.player_saved:
+            return
+        try:
+            self.player.save_file()
+            self.player_saved = state
+        except OSError as err:
+            self.log(f"Could not save the player state: {err}")
+
+    def loadable(self):
+        """The item sitting on a reader right now, ready to load, or None."""
+        for rid, r in sorted(self.readers.items()):
+            if r["online"] and r["uid"]:
+                item = self.items.get(self.name_of(r["uid"]))
+                if item:
+                    return {"reader": rid, "uid": r["uid"], **item}
+        return None
+
+    def publish_player(self, force=False):
+        self.save_player()
+        payload = json.dumps({**self.player.state(), "loadable": self.loadable()})
+        if force or payload != self.player_published:
+            self.player_published = payload
+            self.client.publish(PLAYER_STATE_TOPIC, payload, qos=1, retain=True)
+
+    def player_event(self, event, slot, item):
+        """Tell the app something really happened, so it can play a sound and buzz."""
+        self.client.publish(PLAYER_EVENT_TOPIC, json.dumps({"event": event, "slot": slot, "code": item["code"]}))
+
+    def player_command(self, payload):
+        try:
+            cmd = json.loads(payload)
+            action = cmd["action"]
+        except (ValueError, KeyError, TypeError):
+            self.log(f"Bad player command: {payload[:100]}")
+            return
+
+        player = self.player
+        if action == "load":
+            item = self.loadable()
+            # The app times the 3 second hold; we make sure the tag is still there.
+            if not item or (item["reader"], item["uid"]) != (cmd.get("reader"), cmd.get("uid")):
+                self.log("Load refused: that tag is no longer on the reader")
+            else:
+                item = {k: v for k, v in item.items() if k not in ("reader", "uid")}
+                slot = player.add(item)
+                if slot is None:
+                    self.log(f"Load refused: no room for {item['code']}")
+                else:
+                    self.log(f"Player loaded {item['code']} into slot {slot + 1}")
+                    self.player_event("item_added", slot, item)
+        elif action == "use":
+            slot = cmd.get("slot")
+            item = player.use(slot, cmd.get("code"))
+            if item:
+                self.log(f"Player used {item['code']}, firewall {player.firewall}")
+                self.player_event("item_used", slot, item)
+        elif action == "move":
+            player.move(cmd.get("from"), cmd.get("to"))
+        elif action == "firewall" and is_int(cmd.get("delta")):
+            player.change_firewall(cmd["delta"])
+            self.log(f"Firewall {cmd['delta']:+d}, now {player.firewall}")
+        else:
+            self.log(f"Unknown player command: {payload[:100]}")
+        # Always answer, even if refused, so the app never shows a wrong guess.
+        self.publish_player(force=True)
+        self.publish_state()
 
     # ---------- Game logic ----------
 
@@ -180,6 +273,12 @@ class Hub:
             self.tag_names = load_tag_names()  # pick up edits without restarting
             name = self.tag_names.get(uid)
         return name
+
+    def reload_items(self):
+        try:
+            self.items = load_items()  # pick up edits without restarting
+        except (ValueError, KeyError, AttributeError, TypeError, OSError) as err:
+            self.log(f"items.json has a mistake, using the previous version: {err!r}")
 
     def reader_status(self, rid, online):
         r = self.reader(rid)
@@ -193,6 +292,7 @@ class Hub:
         if r["uid"] == uid:
             return  # already knew (tag and current both report the same thing)
         r["uid"] = uid
+        self.reload_items()
         name = self.name_of(uid)
         if name:
             self.log(f"[{rid}] {name} placed")
@@ -236,7 +336,8 @@ class Hub:
         word, _, arg = cmd.partition(" ")
         names = {p["name"] for p in PUZZLES}
         if word == "reset":
-            self.log("RESET: clearing solved puzzles")
+            self.log("RESET: clearing solved puzzles, firewall and inventory")
+            self.player.reset()
             for puzzle in PUZZLES:
                 for topic, payload in puzzle.get("on_unsolve", []):
                     self.send(topic, payload)

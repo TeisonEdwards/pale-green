@@ -9,5 +9,9 @@ build/
 .venv/
 __pycache__/
 
+# Player's saved firewall and inventory
+hub/player_state.json
+hub/player_state.tmp
+
 # Logs from start.sh
 logs/

@@ -1,0 +1,8 @@
+{
+  "A1 (pink)":   {"code": "A1", "name": "small security chip",    "firewall": 10, "color": "#FF0FDB"},
+  "B1 (red)":    {"code": "B1", "name": "standard security chip", "firewall": 20, "color": "#F0323C"},
+  "C1 (green)":  {"code": "C1", "name": "enhanced security chip", "firewall": 30, "color": "#3DAA35"},
+  "D1 (orange)": {"code": "D1", "name": "advanced security chip", "firewall": 40, "color": "#FF8A1F"},
+  "E1 (teal)":   {"code": "E1", "name": "heavy security chip",    "firewall": 50, "color": "#1EC98B"},
+  "F1 (yellow)": {"code": "F1", "name": "maximum security chip",  "firewall": 60, "color": "#F5D020"}
+}

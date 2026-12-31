@@ -48,6 +48,8 @@ Then, from `hub/`:
 
 - Puzzles live in the ROOM SETUP section of `hub/hub.py`.
 - Tag names live in `hub/tags.json` (unknown tags are printed with their ID).
+- What each item does (code, name, firewall restored, color, optional `description`) lives in `hub/items.json`, keyed by the tag's name in `tags.json`. Tags without an entry can't be loaded.
+- The hub keeps the player's firewall and inventory (`hub/player.py`); the Android app in the `flowboard-android` repo shows and changes them. They are saved to `hub/player_state.json` on every change, so they survive crashes, reboots and `start.sh` restarts. For a new group, send `reset` (the Reset room button), which refills the firewall and empties the inventory.
 - Commands: `mosquitto_pub -h localhost -t escape/hub/cmd -m reset` (or `status`).
 
 ## Sounds and images
@@ -65,6 +67,9 @@ Put files for the game-master page in `hub/static/`; `hub/static/sounds/x.wav` i
 | `escape/hub/status` | `online` / `offline` (retained) |
 | `escape/hub/state` | Full room state as JSON (retained); read by the game-master page and by the hub after a restart |
 | `escape/hub/cmd` | `reset`, `status`, `solve <puzzle>`, `unsolve <puzzle>` |
+| `escape/player/state` | Firewall, 12 inventory slots, and `loadable` (the item on a reader now, or `null`) as JSON (retained) |
+| `escape/player/cmd` | JSON from the app: `{"action":"load","reader":"reader1","uid":"..."}`, `{"action":"use","slot":0,"code":"A1"}`, `{"action":"move","from":0,"to":5}`, `{"action":"firewall","delta":-23}` |
+| `escape/player/event` | JSON when an action succeeded: `item_added` or `item_used`, with `slot` and `code` |
 
 ## Moving the hub to another computer / network
 

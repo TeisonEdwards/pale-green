@@ -98,7 +98,7 @@ function sendCommand(cmd) {
 }
 
 document.getElementById("reset").onclick = () => {
-  if (confirm("Reset the room? All puzzles go back to unsolved (props still in place count again).")) {
+  if (confirm("Reset the room? All puzzles go back to unsolved (props still in place count again), the firewall refills and the inventory empties.")) {
     sendCommand("reset");
   }
 };
